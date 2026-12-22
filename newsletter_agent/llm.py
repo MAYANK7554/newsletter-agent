@@ -1,0 +1,106 @@
+"""One small interface over every supported model provider."""
+
+import json
+from typing import Any, Protocol, TypeVar
+
+from langchain.chat_models import init_chat_model
+from langchain_core.exceptions import OutputParserException
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.rate_limiters import InMemoryRateLimiter
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel, ValidationError
+
+from .config import Settings
+from .errors import AgentError
+
+T = TypeVar("T", bound=BaseModel)
+
+LANGCHAIN_PROVIDERS = {
+    "google": "google_genai",
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "xai": "xai",
+    "ollama": "ollama",
+}
+
+
+class LLM(Protocol):
+    """What the graph needs from a model. ``ChatLLM`` and ``DemoLLM`` both provide it."""
+
+    label: str
+
+    def structured(self, schema: type[T], system: str, payload: dict[str, Any]) -> T:
+        """Answer with an instance of ``schema``."""
+
+    def next_step(self, messages: list[AnyMessage], tools: list[BaseTool]) -> AIMessage:
+        """Decide which tools to call next, or finish by calling none."""
+
+
+class ChatLLM:
+    """Runs on any LangChain chat model that supports tools and structured output."""
+
+    def __init__(self, model: BaseChatModel, label: str, attempts: int = 3):
+        self.model = model
+        self.label = label
+        self.attempts = attempts
+
+    def structured(self, schema: type[T], system: str, payload: dict[str, Any]) -> T:
+        # JSON keeps web text clearly separated from our own instructions.
+        messages = [
+            SystemMessage(system),
+            HumanMessage(json.dumps(payload, ensure_ascii=False, default=str, indent=1)),
+        ]
+        runnable = self.model.with_structured_output(schema, method="json_schema")
+        problem: Exception | None = None
+        for _ in range(self.attempts):
+            try:
+                answer = runnable.invoke(messages)
+            except (OutputParserException, ValidationError) as exc:
+                problem = exc
+                continue
+            if isinstance(answer, schema):
+                return answer
+        raise AgentError(
+            f"{self.label} did not return a valid {schema.__name__} after "
+            f"{self.attempts} attempts. Try a larger model."
+        ) from problem
+
+    def next_step(self, messages: list[AnyMessage], tools: list[BaseTool]) -> AIMessage:
+        return self.model.bind_tools(tools).invoke(messages)
+
+
+def create_llm(settings: Settings) -> LLM:
+    """Build the model chosen in the settings."""
+    provider = settings.provider
+    if provider == "demo":
+        from .demo import DemoLLM
+
+        return DemoLLM()
+
+    options: dict[str, Any] = {}
+    if provider == "ollama":
+        options["base_url"] = settings.ollama_base_url
+    else:
+        api_key = settings.api_key_for(provider)
+        if not api_key:
+            raise AgentError(
+                f"LLM_PROVIDER is {provider}, but {provider.upper()}_API_KEY is empty. "
+                "Add the key to your .env file."
+            )
+        options |= {"api_key": api_key, "max_retries": 4}
+        if provider == "anthropic":
+            options["max_tokens"] = 8192  # A full issue needs more than the default allows.
+        if settings.llm_requests_per_minute:
+            options["rate_limiter"] = InMemoryRateLimiter(
+                requests_per_second=settings.llm_requests_per_minute / 60, max_bucket_size=3
+            )
+    try:
+        model = init_chat_model(
+            settings.model, model_provider=LANGCHAIN_PROVIDERS[provider], **options
+        )
+    except ImportError as exc:
+        raise AgentError(
+            f'The {provider} package is missing. Run: pip install -e ".[{provider}]"'
+        ) from exc
+    return ChatLLM(model, label=f"{provider}/{settings.model}")

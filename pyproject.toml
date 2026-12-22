@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "newsletter-agent"
+version = "1.0.0"
+description = "An autonomous LangGraph agent that researches, writes, reviews and sends a newsletter."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "langgraph>=1.2.12,<2",
+    "langchain>=1.2,<2",
+    "langchain-google-genai>=4,<5",
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.6,<3",
+    "httpx>=0.27,<1",
+    "feedparser>=6.0.11,<7",
+    "trafilatura>=2,<3",
+    "jinja2>=3.1,<4",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.32,<1",
+]
+
+[project.optional-dependencies]
+openai = ["langchain-openai>=1,<2"]
+anthropic = ["langchain-anthropic>=1,<2"]
+xai = ["langchain-xai>=1,<2"]
+ollama = ["langchain-ollama>=1,<2"]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[project.scripts]
+newsletter-agent = "newsletter_agent.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["newsletter_agent*"]
+
+[tool.setuptools.package-data]
+newsletter_agent = ["templates/*", "web/static/*", "web/static/js/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

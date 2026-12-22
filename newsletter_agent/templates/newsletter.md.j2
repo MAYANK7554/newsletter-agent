@@ -1,0 +1,26 @@
+# {{ plan.newsletter_name | md }}
+
+{{ today | day }}
+
+{% if settings.is_demo %}
+> Sample issue. These stories are invented for demo mode.
+
+{% endif %}
+{{ draft.intro | md }}
+
+{% for story in stories %}
+## [{{ story.item.headline | md }}](<{{ story.source.url | mdurl }}>)
+
+{{ story.item.summary | md }} {{ story.item.why_it_matters | md }}
+
+{{ story.source.source | md }}{% if story.source.published_at %}, {{ story.source.published_at | day }}{% endif %}
+
+
+{% endfor %}
+---
+
+{{ draft.closing | md }}
+
+[Unsubscribe](<{{ settings.unsubscribe_url | mdurl }}>)
+
+Written by an AI agent from the linked sources.

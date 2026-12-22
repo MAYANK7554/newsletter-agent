@@ -1,0 +1,24 @@
+"""Errors that carry a message fit to show the person running the agent."""
+
+
+class AgentError(Exception):
+    """A run could not continue. The message says what happened and what to do."""
+
+
+def explain(exc: Exception) -> str:
+    """Turn any exception into one plain sentence for the UI or terminal."""
+    if isinstance(exc, AgentError):
+        return str(exc)
+
+    status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    text = str(exc)
+    if status in (401, 403) or "API key not valid" in text or "API_KEY_INVALID" in text:
+        return "The model provider rejected the API key. Check the key in your .env file."
+    if status == 429 or "RESOURCE_EXHAUSTED" in text:
+        return (
+            "The model provider's rate limit was reached. Wait a minute and run again, "
+            "or lower LLM_REQUESTS_PER_MINUTE."
+        )
+    if status == 404:
+        return "The model provider doesn't recognise this model. Check LLM_MODEL in your .env file."
+    return f"{type(exc).__name__}: {text[:300]}"
