@@ -23,6 +23,10 @@ DEFAULT_FEEDS = [
 ]
 
 
+# Used when the main model is overloaded or doesn't answer.
+FALLBACK_MODELS: dict[str, str] = {"google": "gemini-3.5-flash-lite"}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_ignore_empty=True, extra="ignore", populate_by_name=True
@@ -31,6 +35,8 @@ class Settings(BaseSettings):
     # Model
     llm_provider: Literal["auto", Provider] = "auto"
     llm_model: str | None = None
+    llm_fallback_model: str | None = None
+    llm_timeout_seconds: int = Field(default=60, ge=5)
     llm_requests_per_minute: int = Field(default=10, ge=0)
     google_api_key: str | None = Field(
         default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "GEMINI_API_KEY")
@@ -76,6 +82,13 @@ class Settings(BaseSettings):
     @property
     def model(self) -> str:
         return self.llm_model or DEFAULT_MODELS.get(self.provider, "demo")
+
+    @property
+    def fallback_model(self) -> str | None:
+        """A second model to try, unless the person chose their own main model."""
+        if self.llm_fallback_model:
+            return self.llm_fallback_model
+        return None if self.llm_model else FALLBACK_MODELS.get(self.provider)
 
     @property
     def is_demo(self) -> bool:

@@ -78,10 +78,10 @@ export const average = (scores) => {
 };
 export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-/** Run ids start with the local creation time: 20261222-111730-… */
+/** Run ids start with the creation time in UTC: 20261222-111730-… */
 export function createdAt(id) {
   const [, year, month, ...rest] = id.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/).map(Number);
-  return new Date(year, month - 1, ...rest);
+  return new Date(Date.UTC(year, month - 1, ...rest));
 }
 
 export function formatDate(date) {

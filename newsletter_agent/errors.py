@@ -19,6 +19,8 @@ def explain(exc: Exception) -> str:
             "The model provider's rate limit was reached. Wait a minute and run again, "
             "or lower LLM_REQUESTS_PER_MINUTE."
         )
+    if "timeout" in type(exc).__name__.lower() or status in (500, 502, 503, 504):
+        return "The model provider is overloaded or not answering. Try again in a few minutes."
     if status == 404:
         return "The model provider doesn't recognise this model. Check LLM_MODEL in your .env file."
     return f"{type(exc).__name__}: {text[:300]}"

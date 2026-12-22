@@ -45,3 +45,13 @@ def test_provider_errors_become_plain_sentences():
         status_code = 429
 
     assert "rate limit" in explain(RateLimited("Too many"))
+
+
+def test_an_unavailable_model_falls_back():
+    class Down(FakeModel):
+        def with_structured_output(self, schema, method):
+            raise TimeoutError("no answer")
+
+    pick = StoryPick(article_id="a", reason="r")
+    llm = ChatLLM(Down([]), "main", fallback=FakeModel([pick]))
+    assert llm.structured(StoryPick, "", {}) == pick

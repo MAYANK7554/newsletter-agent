@@ -1,6 +1,8 @@
 """One small interface over every supported model provider."""
 
 import json
+import logging
+from collections.abc import Callable
 from typing import Any, Protocol, TypeVar
 
 from langchain.chat_models import init_chat_model
@@ -14,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from .config import Settings
 from .errors import AgentError
 
+logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 LANGCHAIN_PROVIDERS = {
@@ -40,8 +43,15 @@ class LLM(Protocol):
 class ChatLLM:
     """Runs on any LangChain chat model that supports tools and structured output."""
 
-    def __init__(self, model: BaseChatModel, label: str, attempts: int = 3):
+    def __init__(
+        self,
+        model: BaseChatModel,
+        label: str,
+        attempts: int = 3,
+        fallback: BaseChatModel | None = None,
+    ):
         self.model = model
+        self.fallback = fallback
         self.label = label
         self.attempts = attempts
 
@@ -51,11 +61,14 @@ class ChatLLM:
             SystemMessage(system),
             HumanMessage(json.dumps(payload, ensure_ascii=False, default=str, indent=1)),
         ]
-        runnable = self.model.with_structured_output(schema, method="json_schema")
         problem: Exception | None = None
         for _ in range(self.attempts):
             try:
-                answer = runnable.invoke(messages)
+                answer = self._call(
+                    lambda model: model.with_structured_output(schema, method="json_schema").invoke(
+                        messages
+                    )
+                )
             except (OutputParserException, ValidationError) as exc:
                 problem = exc
                 continue
@@ -67,7 +80,19 @@ class ChatLLM:
         ) from problem
 
     def next_step(self, messages: list[AnyMessage], tools: list[BaseTool]) -> AIMessage:
-        return self.model.bind_tools(tools).invoke(messages)
+        return self._call(lambda model: model.bind_tools(tools).invoke(messages))
+
+    def _call(self, request: Callable[[BaseChatModel], Any]) -> Any:
+        """Send a request, switching to the fallback model if the main one is unavailable."""
+        try:
+            return request(self.model)
+        except (OutputParserException, ValidationError):
+            raise
+        except Exception as exc:
+            logger.warning("%s failed: %s: %s", self.label, type(exc).__name__, str(exc)[:300])
+            if self.fallback is None:
+                raise
+            return request(self.fallback)
 
 
 def create_llm(settings: Settings) -> LLM:
@@ -88,19 +113,28 @@ def create_llm(settings: Settings) -> LLM:
                 f"LLM_PROVIDER is {provider}, but {provider.upper()}_API_KEY is empty. "
                 "Add the key to your .env file."
             )
-        options |= {"api_key": api_key, "max_retries": 4}
+        options |= {
+            "api_key": api_key,
+            "max_retries": 2,
+            "timeout": settings.llm_timeout_seconds,
+        }
+        if provider == "google":
+            options["thinking_level"] = "low"  # Quick answers matter more here than long thought.
         if provider == "anthropic":
             options["max_tokens"] = 8192  # A full issue needs more than the default allows.
         if settings.llm_requests_per_minute:
             options["rate_limiter"] = InMemoryRateLimiter(
                 requests_per_second=settings.llm_requests_per_minute / 60, max_bucket_size=3
             )
+
+    def build(name: str) -> BaseChatModel:
+        return init_chat_model(name, model_provider=LANGCHAIN_PROVIDERS[provider], **options)
+
     try:
-        model = init_chat_model(
-            settings.model, model_provider=LANGCHAIN_PROVIDERS[provider], **options
-        )
+        model = build(settings.model)
+        fallback = build(settings.fallback_model) if settings.fallback_model else None
     except ImportError as exc:
         raise AgentError(
             f'The {provider} package is missing. Run: pip install -e ".[{provider}]"'
         ) from exc
-    return ChatLLM(model, label=f"{provider}/{settings.model}")
+    return ChatLLM(model, label=f"{provider}/{settings.model}", fallback=fallback)

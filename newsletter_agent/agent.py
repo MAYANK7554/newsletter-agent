@@ -1,7 +1,7 @@
 """The public entry point: ``run_newsletter_agent(goal)`` does the whole job."""
 
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from langgraph.types import Command
@@ -20,7 +20,7 @@ Approver = Callable[[dict], Decision]
 
 
 def new_run_id() -> str:
-    return f"{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
+    return f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
 
 
 class NewsletterAgent:
