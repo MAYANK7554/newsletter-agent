@@ -23,8 +23,10 @@ DEFAULT_FEEDS = [
 ]
 
 
-# Used when the main model is overloaded or doesn't answer.
-FALLBACK_MODELS: dict[str, str] = {"google": "gemini-3.5-flash-lite"}
+# Tried in order when the main model is overloaded or doesn't answer.
+FALLBACK_MODELS: dict[str, list[str]] = {
+    "google": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash"],
+}
 
 
 class Settings(BaseSettings):
@@ -35,7 +37,7 @@ class Settings(BaseSettings):
     # Model
     llm_provider: Literal["auto", Provider] = "auto"
     llm_model: str | None = None
-    llm_fallback_model: str | None = None
+    llm_fallback_models: str | None = None  # Comma-separated
     llm_timeout_seconds: int = Field(default=30, ge=5)
     llm_requests_per_minute: int = Field(default=10, ge=0)
     google_api_key: str | None = Field(
@@ -84,11 +86,11 @@ class Settings(BaseSettings):
         return self.llm_model or DEFAULT_MODELS.get(self.provider, "demo")
 
     @property
-    def fallback_model(self) -> str | None:
-        """A second model to try, unless the person chose their own main model."""
-        if self.llm_fallback_model:
-            return self.llm_fallback_model
-        return None if self.llm_model else FALLBACK_MODELS.get(self.provider)
+    def fallback_models(self) -> list[str]:
+        names = FALLBACK_MODELS.get(self.provider, [])
+        if self.llm_fallback_models is not None:
+            names = [name.strip() for name in self.llm_fallback_models.split(",") if name.strip()]
+        return [name for name in names if name != self.model]
 
     @property
     def is_demo(self) -> bool:

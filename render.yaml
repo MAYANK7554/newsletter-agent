@@ -15,5 +15,10 @@ services:
         value: "true"
       - key: MAX_RUNS_PER_DAY
         value: "15"
+      # The lighter model was the quickest to answer on the free tier.
+      - key: LLM_MODEL
+        value: gemini-3.5-flash-lite
+      - key: LLM_FALLBACK_MODELS
+        value: gemini-3.8-flash,gemini-3.1-flash-lite,gemini-3.6-flash
       - key: GOOGLE_API_KEY
         sync: false

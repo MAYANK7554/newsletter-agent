@@ -15,9 +15,10 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, ValidationError
 
 from .config import Settings
-from .errors import AgentError
+from .errors import AgentError, is_temporary
 
-FALLBACK_SECONDS = 600  # How long to stay on the fallback before trying the main model again.
+REST_SECONDS = 300  # How long to leave a busy model alone.
+RETRY_WAITS = (5, 15, 30)  # Seconds to pause when every model is busy.
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
@@ -45,29 +46,21 @@ class LLM(Protocol):
 class ChatLLM:
     """Runs on any LangChain chat model that supports tools and structured output."""
 
-    def __init__(
-        self,
-        model: BaseChatModel,
-        label: str,
-        attempts: int = 3,
-        fallback: BaseChatModel | None = None,
-        fallback_label: str = "",
-    ):
-        self.model = model
-        self.fallback = fallback
-        self.main_label = label
-        self.fallback_label = fallback_label
-        self.fallback_until = 0.0
+    def __init__(self, models: list[tuple[str, BaseChatModel]], attempts: int = 3):
+        self.models = models  # (label, model), best first
         self.attempts = attempts
-
-    @property
-    def using_fallback(self) -> bool:
-        return self.fallback is not None and time.monotonic() < self.fallback_until
+        self.resting_until: dict[str, float] = {}
 
     @property
     def label(self) -> str:
-        """The model answering right now."""
-        return self.fallback_label if self.using_fallback else self.main_label
+        """The model that will answer next."""
+        return self._available()[0][0]
+
+    def _available(self) -> list[tuple[str, BaseChatModel]]:
+        """Models that haven't failed lately, or all of them if every one has."""
+        now = time.monotonic()
+        rested = [item for item in self.models if self.resting_until.get(item[0], 0) <= now]
+        return rested or self.models
 
     def structured(self, schema: type[T], system: str, payload: dict[str, Any]) -> T:
         # JSON keeps web text clearly separated from our own instructions.
@@ -97,19 +90,20 @@ class ChatLLM:
         return self._call(lambda model: model.bind_tools(tools).invoke(messages))
 
     def _call(self, request: Callable[[BaseChatModel], Any]) -> Any:
-        """Send a request, switching to the fallback model for a while if the main one fails."""
-        if self.using_fallback:
-            return request(self.fallback)
-        try:
-            return request(self.model)
-        except (OutputParserException, ValidationError):
-            raise
-        except Exception as exc:
-            logger.warning("%s failed: %s: %s", self.label, type(exc).__name__, str(exc)[:300])
-            if self.fallback is None:
-                raise
-            self.fallback_until = time.monotonic() + FALLBACK_SECONDS
-            return request(self.fallback)
+        """Send a request. If a model is busy, try the next one, then wait and go round again."""
+        for wait in [*RETRY_WAITS, None]:
+            for label, model in self._available():
+                try:
+                    return request(model)
+                except Exception as exc:
+                    if not is_temporary(exc):
+                        raise
+                    logger.warning("%s is unavailable: %s", label, str(exc)[:200])
+                    self.resting_until[label] = time.monotonic() + REST_SECONDS
+                    problem = exc
+            if wait is None:
+                raise problem
+            time.sleep(wait)
 
 
 def create_llm(settings: Settings) -> LLM:
@@ -132,7 +126,7 @@ def create_llm(settings: Settings) -> LLM:
             )
         options |= {
             "api_key": api_key,
-            "max_retries": 2,
+            "max_retries": 1 if provider == "google" else 0,
             "timeout": settings.llm_timeout_seconds,
         }
         if provider == "google":
@@ -144,24 +138,18 @@ def create_llm(settings: Settings) -> LLM:
                 requests_per_second=settings.llm_requests_per_minute / 60, max_bucket_size=3
             )
 
-    def build(name: str, **extra: Any) -> BaseChatModel:
-        return init_chat_model(
-            name, model_provider=LANGCHAIN_PROVIDERS[provider], **(options | extra)
-        )
-
+    # Our own loop handles busy models, so the client only needs one try.
+    names = [settings.model, *settings.fallback_models]
     try:
-        if not settings.fallback_model:
-            return ChatLLM(build(settings.model), label=f"{provider}/{settings.model}")
-        # With a second model ready, don't spend time retrying the first.
-        model = build(settings.model, max_retries=1)
-        fallback = build(settings.fallback_model)
+        models = [
+            (
+                f"{provider}/{name}",
+                init_chat_model(name, model_provider=LANGCHAIN_PROVIDERS[provider], **options),
+            )
+            for name in names
+        ]
     except ImportError as exc:
         raise AgentError(
             f'The {provider} package is missing. Run: pip install -e ".[{provider}]"'
         ) from exc
-    return ChatLLM(
-        model,
-        label=f"{provider}/{settings.model}",
-        fallback=fallback,
-        fallback_label=f"{provider}/{settings.fallback_model}",
-    )
+    return ChatLLM(models)

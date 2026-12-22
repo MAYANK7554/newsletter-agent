@@ -19,12 +19,12 @@ class FakeModel:
 
 def test_empty_answers_are_retried():
     pick = StoryPick(article_id="a", reason="r")
-    assert ChatLLM(FakeModel([None, pick]), "fake").structured(StoryPick, "", {}) == pick
+    assert ChatLLM([("fake", FakeModel([None, pick]))]).structured(StoryPick, "", {}) == pick
 
 
 def test_giving_up_names_the_problem():
     with pytest.raises(AgentError, match="valid StoryPick"):
-        ChatLLM(FakeModel([None] * 3), "fake").structured(StoryPick, "", {})
+        ChatLLM([("fake", FakeModel([None] * 3))]).structured(StoryPick, "", {})
 
 
 def test_auto_picks_the_provider_with_a_key(settings):
@@ -47,15 +47,54 @@ def test_provider_errors_become_plain_sentences():
     assert "rate limit" in explain(RateLimited("Too many"))
 
 
-def test_an_unavailable_model_falls_back():
-    class Down(FakeModel):
-        def with_structured_output(self, schema, method):
-            raise TimeoutError("no answer")
+class Busy(Exception):
+    status_code = 503
 
-    pick = StoryPick(article_id="a", reason="r")
-    llm = ChatLLM(Down([]), "main", fallback=FakeModel([pick, pick]), fallback_label="backup")
+
+class BusyModel(FakeModel):
+    """Raises ``failures`` times before it starts answering."""
+
+    def __init__(self, failures, answers):
+        super().__init__(answers)
+        self.failures = failures
+        self.calls = 0
+
+    def with_structured_output(self, schema, method):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise Busy("high demand")
+        return super().with_structured_output(schema, method)
+
+
+PICK = StoryPick(article_id="a", reason="r")
+
+
+def test_a_busy_model_is_skipped_for_a_while():
+    main = BusyModel(99, [])
+    llm = ChatLLM([("main", main), ("backup", FakeModel([PICK, PICK]))])
     assert llm.label == "main"
-    assert llm.structured(StoryPick, "", {}) == pick
-    assert llm.label == "backup"
-    llm.model = None  # The main model must not be tried again straight away.
-    assert llm.structured(StoryPick, "", {}) == pick
+    assert llm.structured(StoryPick, "", {}) == PICK
+    assert llm.structured(StoryPick, "", {}) == PICK
+    assert llm.label == "backup" and main.calls == 1
+
+
+def test_when_every_model_is_busy_it_waits_and_tries_again(monkeypatch):
+    waits = []
+    monkeypatch.setattr("newsletter_agent.llm.time.sleep", waits.append)
+    models = [("one", BusyModel(2, [PICK])), ("two", BusyModel(9, []))]
+    assert ChatLLM(models).structured(StoryPick, "", {}) == PICK
+    assert waits == [5, 15]
+
+
+def test_a_bad_key_fails_at_once():
+    class Rejected(Exception):
+        status_code = 401
+
+    class Locked(FakeModel):
+        def with_structured_output(self, schema, method):
+            raise Rejected("no")
+
+    backup = BusyModel(0, [PICK])
+    with pytest.raises(Rejected):
+        ChatLLM([("main", Locked([])), ("backup", backup)]).structured(StoryPick, "", {})
+    assert backup.calls == 0

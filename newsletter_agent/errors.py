@@ -5,6 +5,20 @@ class AgentError(Exception):
     """A run could not continue. The message says what happened and what to do."""
 
 
+def is_temporary(exc: Exception) -> bool:
+    """True if another model, or the same one a little later, could succeed."""
+    status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    names = " ".join(kind.__name__.lower() for kind in type(exc).__mro__)
+    return (
+        status in (408, 429, 500, 502, 503, 504, 529)
+        or "timeout" in names
+        or "connection" in names
+        or any(
+            word in str(exc) for word in ("UNAVAILABLE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED")
+        )
+    )
+
+
 def explain(exc: Exception) -> str:
     """Turn any exception into one plain sentence for the UI or terminal."""
     if isinstance(exc, AgentError):
@@ -19,7 +33,7 @@ def explain(exc: Exception) -> str:
             "The model provider's rate limit was reached. Wait a minute and run again, "
             "or lower LLM_REQUESTS_PER_MINUTE."
         )
-    if "timeout" in type(exc).__name__.lower() or status in (500, 502, 503, 504):
+    if is_temporary(exc):
         return "The model provider is overloaded or not answering. Try again in a few minutes."
     if status == 404:
         return "The model provider doesn't recognise this model. Check LLM_MODEL in your .env file."
