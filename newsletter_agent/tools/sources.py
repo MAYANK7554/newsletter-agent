@@ -19,6 +19,12 @@ from .http import TIMEOUT, USER_AGENT, FetchError, fetch_public_page
 
 HACKER_NEWS_API = "https://hn.algolia.com/api/v1/search"
 TAVILY_API = "https://api.tavily.com/search"
+# Feed titles are often written for search engines, so use the publication's real name.
+PUBLISHERS = {
+    "techcrunch.com": "TechCrunch",
+    "technologyreview.com": "MIT Technology Review",
+    "huggingface.co": "Hugging Face",
+}
 MAX_ARTICLE_CHARS = 8000
 MAX_SNIPPET_CHARS = 600
 # Words too common in AI news to tell two stories apart.
@@ -134,14 +140,15 @@ class LiveSources:
         except httpx.HTTPError:
             return None
         parsed = feedparser.parse(response.content)
-        publisher = plain_text(parsed.feed.get("title", ""), 80)
+        host = (urlsplit(url).hostname or "").removeprefix("www.")
+        publisher = PUBLISHERS.get(host) or plain_text(parsed.feed.get("title", ""), 80) or host
         articles = []
         for entry in parsed.entries:
             stamp = entry.get("published_parsed") or entry.get("updated_parsed")
             article = make_article(
                 entry.get("title", ""),
                 entry.get("link", ""),
-                source=publisher or urlsplit(url).hostname,
+                source=publisher,
                 published_at=datetime.fromtimestamp(calendar.timegm(stamp), UTC) if stamp else None,
                 snippet=plain_text(entry.get("summary", "")),
             )

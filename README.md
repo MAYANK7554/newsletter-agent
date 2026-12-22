@@ -4,10 +4,13 @@ An autonomous AI agent that turns one sentence into a finished newsletter. It pl
 researches recent news, picks the best 5-7 stories, writes the email, critiques and revises its own
 draft, then simulates sending it to a subscriber list.
 
+**Live version:** <https://newsletter-agent-7rf8.onrender.com> (free server: the first load can take
+about a minute)
+
 Built with **LangGraph**, with a **FastAPI** back end and a plain HTML/JS front end. It works with
 Gemini, OpenAI, Claude, Grok or a local Ollama model.
 
-![An issue page after an autonomous run in demo mode](docs/screenshot.png)
+![An issue made from live news by an autonomous run](docs/screenshot.png)
 
 ## Quick start
 

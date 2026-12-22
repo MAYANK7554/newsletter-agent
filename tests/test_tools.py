@@ -243,3 +243,9 @@ def test_subscribers_can_be_added_and_removed(tmp_path):
     assert remove_subscriber(path, "Asha@X.test") and not remove_subscriber(path, "asha@x.test")
     with pytest.raises(AgentError, match="no subscribers"):
         require_subscribers(path)
+
+
+def test_known_publishers_get_their_real_name(settings):
+    feed = "https://www.technologyreview.com/feed"
+    sources = live_sources(settings, lambda _: httpx.Response(200, text=RSS), rss_feeds=[feed])
+    assert sources.feeds("agents", 7)[0].source == "MIT Technology Review"
