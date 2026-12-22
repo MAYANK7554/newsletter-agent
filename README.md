@@ -162,6 +162,7 @@ Set these in `.env`. [`config.py`](newsletter_agent/config.py) lists the rest.
 | --- | --- | --- |
 | `LLM_PROVIDER` | `auto` | `google`, `openai`, `anthropic`, `xai`, `ollama` or `demo` |
 | `LLM_MODEL` | Per provider | `gemini-3.8-flash`, `gpt-6-luna`, `claude-sonnet-5-6`, `grok-4.7`, `qwen3:8b` |
+| `LLM_FALLBACK_MODEL` | `gemini-3.5-flash-lite` with Gemini | Takes over for 10 minutes if the main model is overloaded |
 | `LLM_REQUESTS_PER_MINUTE` | `10` | A run makes roughly 12-20 requests. `0` removes the limit |
 | `TAVILY_API_KEY` | None | Adds the `search_web` tool |
 | `RSS_FEEDS` | Three feeds | A JSON list of feed URLs |

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from typing import Any, Protocol, TypeVar
 
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 from .config import Settings
 from .errors import AgentError
 
+FALLBACK_SECONDS = 600  # How long to stay on the fallback before trying the main model again.
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
@@ -49,11 +51,23 @@ class ChatLLM:
         label: str,
         attempts: int = 3,
         fallback: BaseChatModel | None = None,
+        fallback_label: str = "",
     ):
         self.model = model
         self.fallback = fallback
-        self.label = label
+        self.main_label = label
+        self.fallback_label = fallback_label
+        self.fallback_until = 0.0
         self.attempts = attempts
+
+    @property
+    def using_fallback(self) -> bool:
+        return self.fallback is not None and time.monotonic() < self.fallback_until
+
+    @property
+    def label(self) -> str:
+        """The model answering right now."""
+        return self.fallback_label if self.using_fallback else self.main_label
 
     def structured(self, schema: type[T], system: str, payload: dict[str, Any]) -> T:
         # JSON keeps web text clearly separated from our own instructions.
@@ -83,7 +97,9 @@ class ChatLLM:
         return self._call(lambda model: model.bind_tools(tools).invoke(messages))
 
     def _call(self, request: Callable[[BaseChatModel], Any]) -> Any:
-        """Send a request, switching to the fallback model if the main one is unavailable."""
+        """Send a request, switching to the fallback model for a while if the main one fails."""
+        if self.using_fallback:
+            return request(self.fallback)
         try:
             return request(self.model)
         except (OutputParserException, ValidationError):
@@ -92,6 +108,7 @@ class ChatLLM:
             logger.warning("%s failed: %s: %s", self.label, type(exc).__name__, str(exc)[:300])
             if self.fallback is None:
                 raise
+            self.fallback_until = time.monotonic() + FALLBACK_SECONDS
             return request(self.fallback)
 
 
@@ -127,14 +144,24 @@ def create_llm(settings: Settings) -> LLM:
                 requests_per_second=settings.llm_requests_per_minute / 60, max_bucket_size=3
             )
 
-    def build(name: str) -> BaseChatModel:
-        return init_chat_model(name, model_provider=LANGCHAIN_PROVIDERS[provider], **options)
+    def build(name: str, **extra: Any) -> BaseChatModel:
+        return init_chat_model(
+            name, model_provider=LANGCHAIN_PROVIDERS[provider], **(options | extra)
+        )
 
     try:
-        model = build(settings.model)
-        fallback = build(settings.fallback_model) if settings.fallback_model else None
+        if not settings.fallback_model:
+            return ChatLLM(build(settings.model), label=f"{provider}/{settings.model}")
+        # With a second model ready, don't spend time retrying the first.
+        model = build(settings.model, max_retries=1)
+        fallback = build(settings.fallback_model)
     except ImportError as exc:
         raise AgentError(
             f'The {provider} package is missing. Run: pip install -e ".[{provider}]"'
         ) from exc
-    return ChatLLM(model, label=f"{provider}/{settings.model}", fallback=fallback)
+    return ChatLLM(
+        model,
+        label=f"{provider}/{settings.model}",
+        fallback=fallback,
+        fallback_label=f"{provider}/{settings.fallback_model}",
+    )

@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     llm_provider: Literal["auto", Provider] = "auto"
     llm_model: str | None = None
     llm_fallback_model: str | None = None
-    llm_timeout_seconds: int = Field(default=60, ge=5)
+    llm_timeout_seconds: int = Field(default=30, ge=5)
     llm_requests_per_minute: int = Field(default=10, ge=0)
     google_api_key: str | None = Field(
         default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "GEMINI_API_KEY")

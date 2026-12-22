@@ -53,5 +53,9 @@ def test_an_unavailable_model_falls_back():
             raise TimeoutError("no answer")
 
     pick = StoryPick(article_id="a", reason="r")
-    llm = ChatLLM(Down([]), "main", fallback=FakeModel([pick]))
+    llm = ChatLLM(Down([]), "main", fallback=FakeModel([pick, pick]), fallback_label="backup")
+    assert llm.label == "main"
+    assert llm.structured(StoryPick, "", {}) == pick
+    assert llm.label == "backup"
+    llm.model = None  # The main model must not be tried again straight away.
     assert llm.structured(StoryPick, "", {}) == pick
